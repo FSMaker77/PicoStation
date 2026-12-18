@@ -41,12 +41,6 @@ Un esempio completo in italiano è in `sd_template/config.ini` (lingua: `lang=5`
 > fatta a mano), il menu **scarta tutto il file** e usa i default (lingua portoghese). Se
 > modifichi il `config.ini` a mano, non aggiungere/ lasciare righe `crc32=` o `rev=`.
 
-## Immagini disco supportate
-
-- `.cue` + `.bin` (settori grezzi da 2352 byte) — formato classico;
-- `.iso`: ISO 9660 da 2048 byte/settore (convertito al volo in settori Mode 2 Form 1 da
-  2352 byte) oppure dump grezzo da 2352 byte/settore (riconosciuto automaticamente).
-
 ## Struttura della microSD
 
 ```

@@ -22,7 +22,6 @@ class DiscImage {
 
     void buildSector(const int sector, uint32_t *buffer, uint16_t *userData, const uint16_t *scramling, bool pregap = false);
     FRESULT load(const TCHAR *targetCue);
-    FRESULT loadIso(const TCHAR *targetIso);
     void unload();
     SubQ::Data generateSubQ(const int sector);
     bool isSbiSector(const int sector) const;
@@ -48,8 +47,6 @@ class DiscImage {
     volatile uint16_t m_audioPeakMax = 0;
     uint8_t m_audioLevelSide = 0;
     volatile bool m_hasData = false;
-    volatile bool m_isIso = false;      // loaded via loadIso() (single-file .iso image)
-    volatile bool m_iso2048 = false;    // stored as 2048 bytes/sector (needs 2352 synthesis)
     volatile bool m_discLoading = false;
     volatile bool skip_bootsector = false;
     volatile bool skip_edc = false;

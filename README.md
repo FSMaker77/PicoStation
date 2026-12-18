@@ -28,13 +28,11 @@ Il firmware è compilato dai sorgenti di questo repository con **Arm GNU Toolcha
 
 ## Novità del fork
 
-- **Supporto immagini `.iso`**: oltre a `.cue`/`.bin`, il firmware elenca e monta anche i file
-  `.iso`, con formato riconosciuto automaticamente:
-  - ISO 9660 "solo dati utente" (2048 byte/settore): convertito al volo in settori
-    Mode 2 Form 1 da 2352 byte (sync + header MSF + subheader + EDC/ECC);
-  - dump grezzo da 2352 byte/settore (inizia con il sync CD): usato così com'è.
-  Per le immagini `.iso` i settori di licenza/logo (LBA 0..11) vengono presi dal menu
-  incorporato (licenza SCEE), quindi funzionano anche ISO senza licenza su console PAL.
+> **Supporto `.iso`: sperimentale, NON incluso in questa release.** La release stabile usa il
+> firmware del commit `ab30829` (SHA-256 `2C25FE3D…69B08`), senza modifiche al codice di lettura
+> dischi. L'esperimento `.iso` (branch `iso-wip`) non è stato validato su hardware reale e non
+> va usato come firmware principale.
+
 - `picomenu/picostation-menu.bin` sostituito con il menu PicoMenu 2.5.1 **SCEE** autentico
   (639.744 byte, estratto dal pacchetto ufficiale 2.6; quello presente a monte era più
   vecchio, 526.848 byte).
@@ -85,7 +83,7 @@ Il firmware è compilato dai sorgenti di questo repository con **Arm GNU Toolcha
 ## Cos'è e da dove viene
 
 **PicoStation** sostituisce il lettore CD originale del PlayStation 1 con un **Raspberry Pi Pico**,
-permettendo di caricare giochi (`.cue`/`.bin`, e in questo fork anche `.iso`) e audio direttamente
+permettendo di caricare giochi (`.cue`/`.bin`) e audio direttamente
 da una microSD alla velocità reale del lettore ottico, mantenendo la console fedele all'hardware
 originale.
 
@@ -110,7 +108,7 @@ L'**RP2040** usa i due core e le macchine a stati **PIO** per emulare questo bus
 
 - **Core 0:** risponde ai comandi del Mechacon, simula la meccanica dello sled, genera il **SubQ**
   (TOC, posizione MSF, LibCrypt) e inietta il segnale di regione (**ModChip `SCEX`**).
-- **Core 1:** legge i settori `.bin`/`.cue`/`.iso` (o decodifica MP3/WAV nel PicoPlayer)
+- **Core 1:** legge i settori `.bin`/`.cue` (o decodifica MP3/WAV nel PicoPlayer)
   direttamente dalla microSD via **SPI/FatFS**, applica lo *scrambling* CD-ROM e alimenta il bus
   **I2S via DMA**.
 - **Menu incorporato (`PicoMenu`):** l'RP2040 presenta inizialmente un disco virtuale contenente il
