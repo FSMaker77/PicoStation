@@ -79,7 +79,14 @@ static bool matchesListingFilter(const FILINFO &entry)
         return true;
     }
     const size_t len = strlen(entry.fname);
-    return len >= 4u && strcasecmp(entry.fname + len - 4u, ".cue") == 0;
+    if (len < 4u)
+    {
+        return false;
+    }
+    // Disc images: .cue (raw 2352 .bin) and .iso (2048-byte ISO 9660, converted
+    // on the fly by DiscImage::readSectorSD).
+    return strcasecmp(entry.fname + len - 4u, ".cue") == 0 ||
+           strcasecmp(entry.fname + len - 4u, ".iso") == 0;
 }
 
 void DirectoryListing::init()

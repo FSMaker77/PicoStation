@@ -16,6 +16,16 @@ rapida in italiano.
 Il firmware è compilato dai sorgenti di questo repository con **Arm GNU Toolchain 13.2.Rel1**
 (vedi sotto) e menu `picomenu/picostation-menu.bin` (PicoMenu 2.5.1 SCEE, 639.744 byte).
 
+## Novità del fork
+
+- **Supporto immagini `.iso`**: oltre a `.cue`/`.bin`, il firmware elenca e monta anche i file
+  `.iso`, con formato riconosciuto automaticamente:
+  - ISO 9660 "solo dati utente" (2048 byte/settore): convertito al volo in settori
+    Mode 2 Form 1 da 2352 byte (sync + header MSF + subheader + EDC/ECC);
+  - dump grezzo da 2352 byte/settore (inizia con il sync CD): usato così com'è.
+  Per le immagini `.iso` i settori di licenza/logo (LBA 0..11) vengono presi dal menu
+  incorporato (licenza SCEE), quindi funzionano anche ISO senza licenza su console PAL.
+
 ## Aggiornamento da microSD
 
 Guida completa: [`docs/AGGIORNAMENTO_DA_SD_IT.md`](docs/AGGIORNAMENTO_DA_SD_IT.md).

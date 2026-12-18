@@ -496,6 +496,32 @@ static bool equalsIgnoreCaseAscii(const char *a, const char *b)
     return (*a == '\0' && *b == '\0');
 }
 
+// True when the file name ends with the given extension (".iso"), ignoring case.
+static bool pathHasExtension(const char *path, const char *ext)
+{
+    if (!path || !ext)
+    {
+        return false;
+    }
+    const char *dot = strrchr(path, '.');
+    if (!dot)
+    {
+        return false;
+    }
+    const char *slash = strrchr(path, '/');
+    const char *bslash = strrchr(path, '\\');
+    const char *lastSep = slash;
+    if (bslash && (!lastSep || bslash > lastSep))
+    {
+        lastSep = bslash;
+    }
+    if (lastSep && dot < lastSep)
+    {
+        return false;
+    }
+    return equalsIgnoreCaseAscii(dot, ext);
+}
+
 static void buildDirSizeCache(Context &ctx)
 {
     ctx.dirCount = 0;
@@ -624,6 +650,13 @@ FRESULT picostation::DiscImage::load(const TCHAR *targetCue)
     if (!targetCue || !targetCue[0])
     {
         return FR_INVALID_NAME;
+    }
+
+    // Plain ISO 9660 images (2048 bytes/sector, no cue sheet): served as a
+    // synthesized single-track Mode 2 Form 1 data disc (see loadIso()).
+    if (pathHasExtension(targetCue, ".iso"))
+    {
+        return loadIso(targetCue);
     }
 
     m_discLoading = true;
@@ -787,6 +820,116 @@ FRESULT picostation::DiscImage::load(const TCHAR *targetCue)
     c_sectorMax = static_cast<int>(leadOut64 + 4652);
 
     loadSbi(targetCue);
+
+    __dmb();
+    m_discLoading = false;
+    __dmb();
+
+    return FR_OK;
+}
+
+// Mount a single-file disc image named *.iso as a one-track data disc.
+// Two flavours are auto-detected:
+//   - plain ISO 9660 ("user data only", 2048 bytes/sector): sectors are
+//     synthesized on the fly in readSectorSD() into Mode 2 Form 1 raw sectors
+//     (sync + MSF header + subheader + EDC/ECC), like the PS1 expects;
+//   - raw 2352-byte/sector dump (starts with the 12-byte CD sync pattern):
+//     served as-is by the normal data-track path.
+FRESULT picostation::DiscImage::loadIso(const TCHAR *targetIso)
+{
+    m_discLoading = true;
+    __dmb();
+
+    unload();
+    memset(&m_cueDisc, 0, sizeof(m_cueDisc));
+
+    struct CueFile *file = static_cast<struct CueFile *>(malloc(sizeof(struct CueFile)));
+    if (!file)
+    {
+        m_discLoading = false;
+        __dmb();
+        return FR_NOT_ENOUGH_CORE;
+    }
+    memset(file, 0, sizeof(*file));
+
+    if (!create_posix_file(file, targetIso, FA_READ))
+    {
+        free(file);
+        m_discLoading = false;
+        __dmb();
+        return FR_NO_FILE;
+    }
+
+    const uint64_t fileSize = posix_file_get_size(file);
+
+    // Auto-detect: a raw 2352 dump starts with the CD sync pattern and its
+    // size is a multiple of 2352; anything else divisible by 2048 is an ISO.
+    bool raw2352 = false;
+    if (fileSize >= 17ull * 2352ull && (fileSize % 2352ull) == 0)
+    {
+        static const uint8_t kSync[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+        uint8_t head[12] = {0};
+        UINT headRead = 0;
+        FIL *fp = posix_file_get_fil(file);
+        if (fp && f_lseek(fp, 0) == FR_OK && f_read(fp, head, sizeof(head), &headRead) == FR_OK &&
+            headRead == sizeof(head) && memcmp(head, kSync, sizeof(kSync)) == 0)
+        {
+            raw2352 = true;
+        }
+    }
+
+    uint64_t sectors = 0;
+    if (raw2352)
+    {
+        sectors = fileSize / 2352ull;
+    }
+    else if ((fileSize % 2048ull) == 0)
+    {
+        sectors = fileSize / 2048ull;
+    }
+
+    // A data CD has at least 16 system sectors + 1 PVD and at most 99:59:74.
+    if (sectors < 17u || sectors > 449999ull)
+    {
+        file->close(file, NULL, NULL);
+        free(file);
+        m_discLoading = false;
+        __dmb();
+        return FR_INVALID_OBJECT;
+    }
+
+    m_cueDisc.trackCount = 1;
+
+    // Track 0: lead-in placeholder (same layout as makeDummyCue())
+    m_cueDisc.tracks[0].trackType = TRACK_TYPE_UNKNOWN;
+    m_cueDisc.tracks[0].indices[0] = 0;
+    m_cueDisc.tracks[0].indices[1] = 0;
+    m_cueDisc.tracks[0].size = 0;
+
+    // Track 1: the whole image, one data track starting at sector 0
+    m_cueDisc.tracks[1].file = file;
+    m_cueDisc.tracks[1].trackType = TRACK_TYPE_DATA;
+    m_cueDisc.tracks[1].fileOffset = 0;
+    m_cueDisc.tracks[1].indices[0] = 0;
+    m_cueDisc.tracks[1].indices[1] = 0;
+    m_cueDisc.tracks[1].indexCount = 1;
+    m_cueDisc.tracks[1].size = static_cast<uint32_t>(sectors);
+
+    // Track 2: lead-out
+    m_cueDisc.tracks[2].file = NULL;
+    m_cueDisc.tracks[2].trackType = TRACK_TYPE_DATA;
+    m_cueDisc.tracks[2].fileOffset = static_cast<uint32_t>(sectors);
+    m_cueDisc.tracks[2].indices[0] = static_cast<uint32_t>(sectors);
+    m_cueDisc.tracks[2].indices[1] = static_cast<uint32_t>(sectors);
+    m_cueDisc.tracks[2].size = 0;
+
+    m_hasData = true;
+    m_isIso = true;
+    m_iso2048 = !raw2352;
+    c_sectorMax = static_cast<int>(sectors) + 4652;
+
+    // Optional LibCrypt .sbi next to the image (same stem as the .iso file).
+    loadSbi(targetIso);
 
     __dmb();
     m_discLoading = false;
@@ -1022,6 +1165,8 @@ void picostation::DiscImage::unload()
     resetAudioPeak();
     __dmb();
     m_hasData = false;
+    m_isIso = false;
+    m_iso2048 = false;
 }
 
 void picostation::DiscImage::makeDummyCue()
@@ -1117,7 +1262,10 @@ bool __time_critical_func(picostation::DiscImage::readSectorSD)(void *buffer, co
     // Japanese (SCEI) BIOSes verify BOTH the license text (LBA 4) AND the 3D
     // PlayStation logo data (LBA 5..11) byte-for-byte; patching only 0..4 hangs
     // fan-translated/patched discs that replace the PS1 logo (e.g. PaRappa BRA).
-    if (!skip_bootsector && haveDataTrack && adjustedSector >= 0 && adjustedSector < 12)
+    // ISO 2048 images have no license/logo sectors of their own: always
+    // substitute them from loaderImage (the same SCEE-licensed boot area used
+    // by the embedded menu), regardless of the bootsector option.
+    if ((!skip_bootsector || m_isIso) && haveDataTrack && adjustedSector >= 0 && adjustedSector < 12)
 	{
         const size_t loaderOffset = static_cast<size_t>(adjustedSector) * c_cdSamplesBytes;
 
@@ -1161,9 +1309,12 @@ bool __time_critical_func(picostation::DiscImage::readSectorSD)(void *buffer, co
             break;
         }
 
+        // ISO 2048 images store 2048 user bytes per sector (no sync/header/ECC);
+        // .bin cues store full 2352-byte raw sectors.
+        const uint32_t sectorBytes = m_iso2048 ? 2048u : static_cast<uint32_t>(c_cdSamplesBytes);
         const int64_t seekBytes =
             (static_cast<int64_t>(adjustedSector) - static_cast<int64_t>(m_cueDisc.tracks[i].fileOffset)) *
-            static_cast<int64_t>(c_cdSamplesBytes);
+            static_cast<int64_t>(sectorBytes);
 
         // A negative offset means the requested sector is before this track's
         // file data (a gap). An offset past EOF means the cue's implied track
@@ -1171,7 +1322,7 @@ bool __time_critical_func(picostation::DiscImage::readSectorSD)(void *buffer, co
         // caller synthesise a pregap sector instead of reading stale data or
         // letting FatFs walk past the end of the cluster chain.
         if (seekBytes < 0 ||
-            static_cast<uint64_t>(seekBytes) + c_cdSamplesBytes > posix_file_get_size(file))
+            static_cast<uint64_t>(seekBytes) + sectorBytes > posix_file_get_size(file))
         {
             break;
         }
@@ -1201,7 +1352,44 @@ bool __time_critical_func(picostation::DiscImage::readSectorSD)(void *buffer, co
             break;
         }
 
-        if (skip_edc || locatedType != CueTrackType::TRACK_TYPE_DATA)
+        if (m_iso2048)
+        {
+            // Synthesize a raw Mode 2 Form 1 sector (2352 bytes) from the 2048
+            // user bytes of the ISO image. Built in s_userData (2352 B), then
+            // EDC/ECC generated and scrambled for the I2S stream.
+            if (locatedType == CueTrackType::TRACK_TYPE_DATA)
+            {
+                uint8_t *raw = (uint8_t *) s_userData;
+                memset(raw, 0, c_cdSamplesBytes);
+
+                static const uint8_t kSync[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+                memcpy(raw, kSync, 12);
+
+                const MSF msf = sectorToMSF(sector);
+                raw[12] = static_cast<uint8_t>(toBCD(msf.mm));
+                raw[13] = static_cast<uint8_t>(toBCD(msf.ss));
+                raw[14] = static_cast<uint8_t>(toBCD(msf.ff));
+                raw[15] = 0x02;  // Mode 2
+
+                // Mode 2 Form 1 data subheader (file 0, channel 0, submode Data, coding 0) x2
+                raw[16] = 0x00; raw[17] = 0x00; raw[18] = 0x08; raw[19] = 0x00;
+                raw[20] = 0x00; raw[21] = 0x00; raw[22] = 0x08; raw[23] = 0x00;
+
+                fr = f_read(trackFp, raw + 24, 2048, &br);
+
+                if (FR_OK == fr && br == 2048)
+                {
+                    eccedc_generate(raw);
+                    scramble_data((uint32_t *) buffer, s_userData, scramling, c_cdSamplesBytes / 2);
+                }
+            }
+            else
+            {
+                fr = FR_INVALID_OBJECT;
+                br = 0;
+            }
+        }
+        else if (skip_edc || locatedType != CueTrackType::TRACK_TYPE_DATA)
         {
             fr = f_read_scramble(trackFp, buffer, c_cdSamplesBytes, &br,
                                  scramling, locatedType == CueTrackType::TRACK_TYPE_DATA);
@@ -1217,7 +1405,7 @@ bool __time_critical_func(picostation::DiscImage::readSectorSD)(void *buffer, co
             }
         }
 
-        if (FR_OK == fr && br == c_cdSamplesBytes)
+        if (FR_OK == fr && br == sectorBytes)
         {
             sectorRead = true;
             if (locatedType != CueTrackType::TRACK_TYPE_DATA)
