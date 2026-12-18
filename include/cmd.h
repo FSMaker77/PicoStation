@@ -4,26 +4,43 @@
 #include <stdint.h>
 
 #include "drive_mechanics.h"
+#include "hardware/sync.h"
+#include "pico/time.h"
 #include "pseudo_atomics.h"
 
 namespace picostation {
 
+enum class FileListingStates;
+
 class MechCommand {
   public:
+    void initLock();
     bool getSens(const size_t what) const;
     void setSens(const size_t what, const bool new_value);
     void setcoutsens() { m_currentSens = 12;}
     bool getSoct();
     void setSoct(const bool new_value);
+    void cancelSoct();
     void processLatchedCommand();
     void updateMech();
     void resetXBUSY();
 	void setBootSectorPattern(const uint8_t value);
 	uint8_t getBootSectorPattern() { return m_bootSectorPattern; }
-	void resetBootSectorPattern() { m_bootSectorPattern = 0; }
+	void resetBootSectorPattern();
 	bool isBootSectorPattern() { return  (m_bootSectorPattern == 0b0111); }
 
   private:
+    void cancelXbusyAlarm() {
+        const uint32_t irq = save_and_disable_interrupts();
+        const alarm_id_t alarm = m_xbusyAlarm;
+        m_xbusyAlarm = -1;
+        restore_interrupts(irq);
+        if (alarm >= 0) {
+            cancel_alarm(alarm);
+        }
+    }
+    void drainMechFifoLocked();
+    void dispatchFileAction(FileListingStates nextAction, bool clearReady, uint32_t arg);
 	enum MECH_COMMAND
 	{
 		MECH_CMD_FOCUS_CONTROL = 0x0,
@@ -86,14 +103,33 @@ class MechCommand {
 		COMMAND_IO_DATA = 0x7,
 		COMMAND_EXTENDED = 0x8,
 		COMMAND_GET_COVER = 0x9,
-		COMMAND_BOOTLOADER = 0xA
+		COMMAND_BOOTLOADER = 0xA,
+		COMMAND_GET_CHEAT = 0xB,
+		COMMAND_PICOPLAYER = 0xC
+	};
+
+	enum PICOPLAYER_SUBCMD
+	{
+		PP_SUBCMD_SCAN_SD          = 0,
+		PP_SUBCMD_MOUNT_SD         = 1,
+		PP_SUBCMD_EXIT             = 2,
+		PP_SUBCMD_GET_ART_MASK     = 0x0100, // arg = 0x0100 | trackIdx (0..98)
+		PP_SUBCMD_SELECT_TRACK_MASK = 0x0200 // arg = 0x0200 | trackIdx (0..98)
 	};
 
 	enum EXTENDED_CMD
 	{
 		EXTENDED_SKIP_BOOTSECTOR = 1,
 		EXTENDED_SKIP_EDC = 2,
-		EXTENDED_GET_CFG = 3
+		EXTENDED_GET_CFG = 3,
+		EXTENDED_GET_BG = 4,
+		EXTENDED_OVERCLOCK = 5,
+		EXTENDED_HARD_RESET = 6,
+		EXTENDED_GET_SYSINFO = 7,
+		EXTENDED_SAVE_CFG = 8,
+		EXTENDED_GET_LASTGAME = 9,
+		EXTENDED_MOUNT_LASTGAME = 10,
+		EXTENDED_SET_LASTCHEATS = 11
 	};
 
 	typedef union mech_cmd_t
@@ -158,6 +194,17 @@ class MechCommand {
 
 		struct
 		{
+			uint32_t :14;
+			uint32_t PCT:2;
+			uint32_t ATT:1;
+			uint32_t Mute:1;
+			uint32_t VariDown:1;
+			uint32_t VariUp:1;
+			uint32_t :12;
+		} audio_control;
+
+		struct
+		{
 			uint32_t :16;
 			uint32_t mode:4;
 			uint32_t :12;
@@ -173,12 +220,17 @@ class MechCommand {
 		uint32_t raw;
 	} mech_cmd;
 
-    int m_jumpTrack = 0;
-    uint32_t m_latched = 0;  // Command latch
-	uint8_t m_bootSectorPattern = 0;
+    volatile int m_jumpTrack = 0;
+    volatile uint32_t m_latched = 0;  // Command latch
+    volatile uint8_t m_bootSectorPattern = 0;
+    volatile bool m_dir = false;
+    volatile bool m_prevDir = false;
+    volatile bool m_sledBreak = false;
+    volatile uint64_t m_lastSledStop = 0;
+    volatile alarm_id_t m_xbusyAlarm = -1;
 
-    size_t m_currentSens = 0;
-    bool m_sensData[16] =
+    volatile size_t m_currentSens = 0;
+    volatile bool m_sensData[16] =
     {
         1,  // $0X - FZC
         1,  // $1X - AS

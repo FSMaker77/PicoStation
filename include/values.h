@@ -14,7 +14,8 @@ enum : unsigned int {
     XLAT = GPIO_XLAT,
     SQCK = GPIO_SQCK,
     LMTSW = GPIO_LMTSW,
-    SCEX_DATA = GPIO_SCEX_DATA,  // UART1 TX
+    MECHACON_CLK = GPIO_MECHACON_CLK,
+    SCEX_DATA = GPIO_SCEX_DATA,  // Bit-banged SCEX output
     DOOR = GPIO_DOOR,
     RESET = GPIO_RESET,
     SD_MISO = GPIO_SD_MISO,   // SPI1 RX
@@ -29,6 +30,8 @@ enum : unsigned int {
     SQSO = GPIO_SQSO,
     CLK = GPIO_CLK,
     LED = GPIO_LED,
+    LED_SD = GPIO_LED_SD,
+    LED_ERR = GPIO_LED_ERR,
     CMD_DATA = GPIO_CMD_DATA,
     CMD_CK = GPIO_CMD_CK,
     EXP_I2C0_SDA = GPIO_EXP_I2C0_SDA,
@@ -63,6 +66,7 @@ PIO const I2S_DATA = pio0;
 PIO const MECHACON = pio0;
 PIO const SOCT = pio0;
 PIO const SUBQ = pio0;
+PIO const SCEX = pio1;
 }  // namespace PIOInstance
 
 namespace SM {
@@ -71,13 +75,15 @@ constexpr uint32_t I2S_DATA = 0;
 constexpr uint32_t MECHACON = 1;
 constexpr uint32_t SOCT = 2;
 constexpr uint32_t SUBQ = 3;
+// PIO1
+constexpr uint32_t SCEX = 0;
 }  // namespace SM
 
 constexpr int c_leadIn = 4500;
 constexpr int c_preGap = 150;
 
 constexpr int c_sectorMin = 0;
-extern int c_sectorMax;
+extern volatile int c_sectorMax;
 
 //uint32_t c_MaxTrackMoveTime = 15;//35714;//139;
 constexpr uint32_t c_MaxSubqDelayTime = 3333;  // uS

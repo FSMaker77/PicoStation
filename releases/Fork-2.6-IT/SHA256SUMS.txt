@@ -1,0 +1,2 @@
+2c25fe3da93a2a9dfcfae1ab8c3f95adebb78b4a5b5b4ad4b5a3ec6c50569b08  picostation_pico1_PU18_SCEE.uf2
+009a7e021b20397ec8516b92ad21410900cec9951c7a0de22093536cdecaba67  config.ini
